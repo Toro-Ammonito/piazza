@@ -32,17 +32,40 @@ permissions:
   pages: write
   id-token: write
 
-concurrency:
-  group: "pages"
-  cancel-in-progress: false
-  # Un giro in arrivo non deve cancellare un'edizione già in coda o in attesa dell'orario.
-  queue: max
-
 jobs:
-  edizione:
+  # L'attesa dell'orario sta in un job a parte, fuori dal gruppo "pages": così un "solo_pubblica"
+  # (modifica alla grafica) non resta in coda dietro a un giro che aspetta.
+  attesa:
     runs-on: ubuntu-latest
-    # Fino a 30 minuti di attesa dell'orario più il giro.
-    timeout-minutes: 120
+    timeout-minutes: 60
+    steps:
+      - name: Scarica il codice privato
+        uses: actions/checkout@v4
+        with:
+          repository: Toro-Ammonito/piazza-test
+          ref: main
+          token: ${{ secrets.CODICE_TOKEN }}
+          path: codice
+          persist-credentials: false
+
+      - name: Aspetta l'orario del giro
+        working-directory: codice
+        env:
+          SOLO_ATTESA: "1"
+          EVENTO: ${{ github.event_name }}
+          CRON: ${{ github.event.schedule }}
+          TIPO: ${{ inputs.tipo }}
+        run: bash piazza-test/giro.sh
+
+  edizione:
+    needs: attesa
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    concurrency:
+      group: "pages"
+      cancel-in-progress: false
+      # Un giro in arrivo non deve cancellare un'edizione già in coda.
+      queue: max
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -61,7 +84,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      # Aspetta l'orario esatto, poi tutto l'output va nel registro privato (ramo "registri" del repo del codice).
+      # Tutto l'output va nel registro privato (ramo "registri" del repo del codice).
       - name: Prepara le notizie
         id: giro
         working-directory: codice
