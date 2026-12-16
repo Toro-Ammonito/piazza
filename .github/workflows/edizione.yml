@@ -4,27 +4,25 @@
 name: Edizione Piazza
 
 on:
-  # Calendario di riserva: GitHub parte spesso in ritardo. La sveglia esterna (cron-job.org)
-  # avvia gli stessi giri all'orario esatto con tipo "auto"; il secondo che arriva si ferma da solo.
+  # Ogni riga parte 30 minuti prima di un giro (vedi ORARI e ANTICIPO in piazza-test/giro.sh del repo
+  # privato): GitHub arriva spesso in ritardo, il giro aspetta il minuto esatto. Nei repo pubblici
+  # l'attesa non costa nulla. Giri: 06:07 06:47 08:17 08:57 10:27 11:47 12:27 13:27 14:47 15:27
+  # 16:27 18:07 18:47 19:27 21:17 21:47.
   schedule:
-    - cron: "7 6,18 * * *"
+    - cron: "37 5,17 * * *"
       timezone: Europe/Rome
-    - cron: "17 8,21 * * *"
+    - cron: "17 6,11,14,18,21 * * *"
       timezone: Europe/Rome
-    - cron: "47 11,14 * * *"
+    - cron: "47 7,20 * * *"
       timezone: Europe/Rome
-    - cron: "47 6,18,21 * * *"
+    - cron: "27 8 * * *"
       timezone: Europe/Rome
-    - cron: "57 8 * * *"
-      timezone: Europe/Rome
-    - cron: "27 12,15 * * *"
-      timezone: Europe/Rome
-    - cron: "27 10,13,16,19 * * *"
+    - cron: "57 9,11,12,14,15,18 * * *"
       timezone: Europe/Rome
   workflow_dispatch:
     inputs:
       tipo:
-        description: "manuale = edizione completa subito · solo_pubblica = rimette online il sito senza Gemini (circa 1 minuto) · auto = decide dall'orario (lo usa la sveglia)"
+        description: "manuale = edizione completa subito · solo_pubblica = rimette online il sito senza Gemini (circa 1 minuto) · auto = il giro iniziato da meno di 20 minuti"
         type: choice
         options: [manuale, solo_pubblica, auto, principale, recupero, sonda]
         default: manuale
@@ -37,13 +35,14 @@ permissions:
 concurrency:
   group: "pages"
   cancel-in-progress: false
-  # Un giro in arrivo non deve cancellare un'edizione già in coda.
+  # Un giro in arrivo non deve cancellare un'edizione già in coda o in attesa dell'orario.
   queue: max
 
 jobs:
   edizione:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    # Fino a 30 minuti di attesa dell'orario più il giro.
+    timeout-minutes: 120
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -62,7 +61,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      # Tutto l'output va nel registro privato (ramo "registri" del repo del codice).
+      # Aspetta l'orario esatto, poi tutto l'output va nel registro privato (ramo "registri" del repo del codice).
       - name: Prepara le notizie
         id: giro
         working-directory: codice
