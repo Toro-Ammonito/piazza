@@ -1,0 +1,118 @@
+# Il repo pubblico contiene solo questo file e il README: il codice resta nel repo privato
+# Toro-Ammonito/piazza-test e qui viene solo scaricato per il tempo del giro.
+# Nei repo pubblici i minuti di GitHub Actions sono gratuiti e senza limite mensile.
+name: Edizione Piazza
+
+on:
+  # Calendario di riserva: GitHub parte spesso in ritardo. La sveglia esterna (cron-job.org)
+  # avvia gli stessi giri all'orario esatto con tipo "auto"; il secondo che arriva si ferma da solo.
+  schedule:
+    - cron: "7 6,18 * * *"
+      timezone: Europe/Rome
+    - cron: "17 8,21 * * *"
+      timezone: Europe/Rome
+    - cron: "47 11,14 * * *"
+      timezone: Europe/Rome
+    - cron: "47 6,18,21 * * *"
+      timezone: Europe/Rome
+    - cron: "57 8 * * *"
+      timezone: Europe/Rome
+    - cron: "27 12,15 * * *"
+      timezone: Europe/Rome
+    - cron: "27 10,13,16,19 * * *"
+      timezone: Europe/Rome
+  workflow_dispatch:
+    inputs:
+      tipo:
+        description: "manuale = edizione completa subito · solo_pubblica = rimette online il sito senza Gemini (circa 1 minuto) · auto = decide dall'orario (lo usa la sveglia)"
+        type: choice
+        options: [manuale, solo_pubblica, auto, principale, recupero, sonda]
+        default: manuale
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+  # Un giro in arrivo non deve cancellare un'edizione già in coda.
+  queue: max
+
+jobs:
+  edizione:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Scarica il codice privato
+        uses: actions/checkout@v4
+        with:
+          repository: Toro-Ammonito/piazza-test
+          # Un giro rimasto in coda deve vedere i dati salvati dal precedente.
+          ref: main
+          token: ${{ secrets.CODICE_TOKEN }}
+          path: codice
+
+      - name: Configura Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Tutto l'output va nel registro privato (ramo "registri" del repo del codice).
+      - name: Prepara le notizie
+        id: giro
+        working-directory: codice
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          EVENTO: ${{ github.event_name }}
+          CRON: ${{ github.event.schedule }}
+          TIPO: ${{ inputs.tipo }}
+        run: bash piazza-test/giro.sh
+
+      - name: Prepara GitHub Pages
+        if: steps.giro.outputs.pubblica == '1'
+        uses: actions/configure-pages@v5
+
+      - name: Carica cartella sito
+        if: steps.giro.outputs.pubblica == '1'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "codice/piazza-test/sito"
+
+      - name: Pubblica su GitHub Pages
+        if: steps.giro.outputs.pubblica == '1'
+        id: deployment
+        # GitHub a volte non trova il pacchetto appena caricato: in quel caso si riprova una volta qui sotto.
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+
+      - name: Attendi prima di riprovare la pubblicazione
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 60
+
+      - name: Riprova la pubblicazione su GitHub Pages
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@v4
+
+      # Nei repo pubblici GitHub spegne il calendario dopo 60 giorni senza commit: uno al giorno basta.
+      - name: Tieni attivo il calendario di riserva
+        if: always() && steps.giro.outputs.tipo != '' && steps.giro.outputs.tipo != 'nessuno'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          oggi=$(TZ=Europe/Rome date +%F)
+          file="repos/${GITHUB_REPOSITORY}/contents/ultimo-giro.txt"
+          sha=""
+          attuale=""
+          if risposta=$(gh api "$file" 2>/dev/null); then
+            sha=$(jq -r .sha <<< "$risposta")
+            attuale=$(jq -r .content <<< "$risposta" | base64 -d)
+          fi
+          [ "$attuale" = "$oggi" ] && exit 0
+          gh api -X PUT "$file" -f message="Giro del $oggi" -f content="$(echo "$oggi" | base64)" ${sha:+-f sha="$sha"} > /dev/null
